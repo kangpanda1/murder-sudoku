@@ -166,16 +166,10 @@ function startLevel(lvl){
   locked = GIVENS.slice();
   for(const g of GIVENS) placed[g]=SOL[g];
   trayUsed = new Array(N).fill(false);
-  for(const g of GIVENS) trayUsed[SOL[g]-1] = givensAllPlaced(SOL[g]);
   mode="play";
   $("lvl").textContent = "Kasus "+lvl;
+  layout();
   buildClues(); buildTray(); draw();
-}
-function givensAllPlaced(sid){
-  // a suspect is "used" in tray if all its given copies are placed (givens: at most one cell per suspect in valid sudoku)
-  let any=false;
-  for(const g of GIVENS) if(SOL[g]===sid) any=true;
-  return any;
 }
 function conflicts(){
   const bad = new Set();
@@ -198,7 +192,6 @@ function place(cell, sid){
   // remove same suspect from its previous cell
   for(let i=0;i<N*N;i++) if(placed[i]===sid && !locked.includes(i)) placed[i]=0;
   placed[cell]=sid;
-  trayUsed[sid-1]=true;
   draw(); checkWin();
 }
 function pickUp(cell){
@@ -209,7 +202,6 @@ function pickUp(cell){
   let elsewhere=false;
   for(let i=0;i<N*N;i++) if(i!==cell && placed[i]===sid) elsewhere=true;
   placed[cell]=0;
-  if(!elsewhere) trayUsed[sid-1]=false;
   draw();
 }
 function checkWin(){
@@ -374,7 +366,11 @@ function buildTray(){
 }
 function refreshTray(){
   document.querySelectorAll(".sc").forEach(d=>{
-    d.classList.toggle("used", !!trayUsed[d.dataset.sid-1]);
+    const sid=+d.dataset.sid;
+    let cnt=0;
+    for(let i=0;i<N*N;i++) if(placed[i]===sid) cnt++;
+    d.classList.toggle("used", cnt>=N);
+    trayUsed[sid-1]=cnt>=N;
   });
 }
 // call refreshTray inside draw
@@ -409,18 +405,11 @@ cv.addEventListener("pointerup", e=>{
     if(placed[cell] && !locked.includes(cell)){
       const old=placed[cell];
       place(cell, drag.sid);
-      // swap: old suspect goes to tray if not needed elsewhere... simple: return to tray
-      let elsewhere=false;
-      for(let i=0;i<N*N;i++) if(i!==cell&&placed[i]===old) elsewhere=true;
-      if(!elsewhere) trayUsed[old-1]=false;
+
     } else {
       place(cell, drag.sid);
     }
   } else {
-    // dropped outside: back to tray if not placed anywhere
-    let elsewhere=false;
-    for(let i=0;i<N*N;i++) if(placed[i]===drag.sid) elsewhere=true;
-    if(!elsewhere) trayUsed[drag.sid-1]=false;
     draw();
   }
 });
@@ -443,10 +432,7 @@ window.addEventListener("pointermove", e=>{
 cv.addEventListener("pointermove", e=>{}, {passive:true});
 
 $("bUndo").onclick=()=>{ const h=history.pop(); if(!h) return; const [cell,prev]=h;
-  const cur=placed[cell];
   placed[cell]=prev;
-  if(prev){ trayUsed[prev-1]=true; }
-  if(cur){ let elsewhere=false; for(let i=0;i<N*N;i++) if(i!==cell&&placed[i]===cur) elsewhere=true; if(!elsewhere) trayUsed[cur-1]=false; }
   draw(); };
 $("bReset").onclick=()=>{ startLevel(LEVEL); };
 $("bHint").onclick=()=>{
