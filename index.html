@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Murder Sudoku</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; touch-action:manipulation; }
+  html,body { height:100%; overflow:hidden; background:#141428; font-family:'Segoe UI',system-ui,sans-serif; }
+  #wrap { position:fixed; inset:0; display:flex; flex-direction:column; }
+  #top { flex:0 0 auto; padding:8px 12px 4px; display:flex; align-items:center; justify-content:space-between; }
+  #title { color:#f5f0e6; font-weight:800; font-size:18px; letter-spacing:1px; }
+  #title .red { color:#e05a3a; }
+  #lvl { color:#7fd8c9; background:#0e2a33; border:1px solid #2a6b62; border-radius:10px; padding:3px 10px; font-size:12px; font-weight:700; }
+  #clues { flex:0 0 auto; display:flex; gap:6px; overflow-x:auto; padding:6px 12px; scrollbar-width:none; }
+  #clues::-webkit-scrollbar{ display:none; }
+  .chip { flex:0 0 auto; background:#f5efdd; border-radius:9px; padding:4px 7px 4px 4px; display:flex; align-items:center; gap:5px; box-shadow:0 2px 0 #b8ad8e; }
+  .chip canvas { border-radius:6px; }
+  #boardWrap { flex:1 1 auto; position:relative; min-height:0; }
+  #cv { position:absolute; inset:0; width:100%; height:100%; }
+  #tray { flex:0 0 auto; padding:6px 10px 10px; display:flex; gap:8px; justify-content:center; flex-wrap:wrap; min-height:74px; align-items:flex-end; }
+  .sc { width:58px; text-align:center; position:relative; transition:transform .12s; }
+  .sc canvas { width:54px; height:54px; border-radius:50%; box-shadow:0 3px 0 rgba(0,0,0,.45); }
+  .sc .nm { color:#cfd6ff; font-size:10px; font-weight:700; margin-top:2px; }
+  .sc.used { opacity:.22; }
+  #btns { flex:0 0 auto; display:flex; gap:8px; justify-content:center; padding:0 10px 12px; }
+  button { border:0; border-radius:12px; padding:10px 18px; font-weight:800; font-size:14px; color:#fff; }
+  #bUndo { background:#3a3f66; } #bReset { background:#7a3040; } #bHint { background:#2a6b62; }
+  #overlay { position:fixed; inset:0; background:rgba(10,10,25,.86); display:flex; align-items:center; justify-content:center; z-index:9; }
+  .card { background:#f5efdd; color:#2a2118; border-radius:16px; padding:22px 20px; width:86%; max-width:360px; text-align:center; box-shadow:0 10px 40px rgba(0,0,0,.6); }
+  .card h2 { font-size:22px; margin-bottom:8px; }
+  .card p { font-size:14px; line-height:1.5; margin-bottom:14px; }
+  .stamp { display:inline-block; border:3px solid #c0392b; color:#c0392b; font-weight:900; letter-spacing:2px; padding:6px 14px; transform:rotate(-8deg); border-radius:6px; font-size:20px; margin-bottom:12px; }
+  .card button { background:#e05a3a; padding:12px 26px; }
+  .hidden { display:none !important; }
+  #who { display:flex; gap:10px; justify-content:center; flex-wrap:wrap; margin-bottom:14px; }
+  .who { cursor:pointer; transition:transform .12s; }
+  .who:active { transform:scale(.9); }
+  .who canvas { width:52px; height:52px; border-radius:50%; }
+  .who .nm { font-size:10px; font-weight:800; color:#2a2118; }
+  #note { color:#f5f0e6; font-size:12px; text-align:center; padding:0 12px 6px; opacity:.85; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="top"><div id="title">MURDER <span class="red">SUDOKU</span></div><div id="lvl">Kasus 1</div></div>
+  <div id="clues"></div>
+  <div id="boardWrap"><canvas id="cv"></canvas></div>
+  <div id="note">geser tersangka ke ruangan. setiap baris, kolom & blok rumah gak boleh ada yang sama</div>
+  <div id="tray"></div>
+  <div id="btns"><button id="bUndo">Batal</button><button id="bReset">Ulang</button><button id="bHint">Petunjuk</button></div>
+</div>
+<div id="overlay" class="hidden"><div class="card" id="ovCard"></div></div>
+<script>
+"use strict";
+// ---------- util ----------
+let seed = (Date.now() % 2147483647) + 7;
+function rnd(){ seed = (seed * 48271) % 2147483647; return seed / 2147483647; }
+function shuffle(a){ for(let i=a.length-1;i>0;i--){ const j=Math.floor(rnd()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; } return a; }
+const $ = id => document.getElementById(id);
+
+// ---------- suspects ----------
+const POOL = [
+  {n:"Pak Budi", c:"#4f7dd9", hat:"cap"},
+  {n:"Bu Sari",  c:"#d95a8c", hat:"bun"},
+  {n:"Mas Joko", c:"#3fa66a", hat:"none"},
+  {n:"Neng Dewi",c:"#b06ad9", hat:"long"},
+  {n:"Om Tono",  c:"#d9944f", hat:"fedora"},
+  {n:"Mbak Rina",c:"#4fbdd9", hat:"band"},
+  {n:"Bang Ijal",c:"#8a8f99", hat:"beanie"},
+  {n:"Nenek Eni",c:"#c9b03f", hat:"bun2"},
+];
+const ROOMNAMES = ["Dapur","Teras","Garasi","Kamar","Ruang Tamu","Gudang","Kamar Mandi","Taman","Balkon","Perpustakaan","Ruang Kerja","Pantry","Loteng","Tangga","Ruang Santai","Halaman","Dapur Belakang","Kamar Susu","Ruang Makan","Halaman Belakang","Kamar Tamu","Gudang Lama","Serambi","Taman Kering","Dapur","Teras","Garasi","Kamar","Ruang Tamu","Gudang","Kamar Mandi","Taman","Balkon","Perpustakaan","Ruang Kerja","Pantry"];
+
+// ---------- sudoku engine ----------
+let N, BOXW, BOXH, SOL, GIVENS, CLUES, KROOM, LEVEL;
+function idx(r,c){ return r*N+c; }
+function inBox(r,c,br,bc){ return Math.floor(r/BOXH)===br && Math.floor(c/BOXW)===bc; }
+function genFull(){
+  const b = new Array(N*N).fill(0);
+  function fill(p){
+    if(p===N*N) return true;
+    const r=Math.floor(p/N), c=p%N;
+    const vals=shuffle(Array.from({length:N},(_,i)=>i+1));
+    for(const v of vals){
+      let ok=true;
+      for(let i=0;i<N;i++){ if(b[idx(r,i)]===v||b[idx(i,c)]===v) ok=false; }
+      if(ok) for(let br=0;br<N/BOXH;br++) for(let bc=0;bc<N/BOXW;bc++) if(inBox(r,c,br,bc)) for(let rr=br*BOXH;rr<(br+1)*BOXH;rr++) for(let cc=bc*BOXW;cc<(bc+1)*BOXW;cc++) if(b[idx(rr,cc)]===v) ok=false;
+      if(ok){ b[p]=v; if(fill(p+1)) return true; b[p]=0; }
+    }
+    return false;
+  }
+  fill(0);
+  return b;
+}
+function clone(b){ return b.slice(); }
+// board: 0 = empty, else suspect id 1..N. constraints: fixed[], banned[[cell,who]]
+function solveCount(board, fixed, banned, limit){
+  let found = 0;
+  const cand = new Array(N*N).fill(0).map(()=>[]);
+  function ok(v,r,c,b){
+    for(let i=0;i<N;i++){ if(b[idx(r,i)]===v||b[idx(i,c)]===v) return false; }
+    const br=Math.floor(r/BOXH), bc=Math.floor(c/BOXW);
+    for(let rr=br*BOXH;rr<(br+1)*BOXH;rr++) for(let cc=bc*BOXW;cc<(bc+1)*BOXW;cc++) if(b[idx(rr,cc)]===v) return false;
+    return true;
+  }
+  function rec(b, list){
+    if(found>=limit) return;
+    let p=-1, best=null;
+    for(const i of list){
+      if(b[i]!==0) continue;
+      const opts=[];
+      const cell=idx(Math.floor(i/N), i%N);
+      for(let v=1;v<=N;v++){
+        if(fixed[cell] && fixed[cell]!==v) continue;
+        let ban=false;
+        for(const [bc2,bv] of banned) if(bc2===cell && bv===v) ban=true;
+        if(ban) continue;
+        if(ok(v,Math.floor(i/N), i%N, b)) opts.push(v);
+      }
+      if(opts.length===0) return;
+      if(best===null||opts.length<best.length){ p=i; best=opts; if(opts.length===1) break; }
+    }
+    if(p===-1){ found++; return; }
+    for(const v of best){ b[p]=v; rec(b,list); b[p]=0; if(found>=limit) return; }
+  }
+  rec(board, Array.from({length:N*N},(_,i)=>i));
+  return found;
+}
+function generatePuzzle(lvl){
+  LEVEL = lvl;
+  if(lvl<=2){ N=4; BOXW=2; BOXH=2; }
+  else { N=6; BOXW=3; BOXH=2; }
+  // target: makink tinggi level, makin dikit petunjuk terkunci (makin susah)
+  const target = lvl===1?8 : lvl===2?5 : lvl===3?14 : lvl===4?12 : lvl===5?10 : lvl===6?9 : 8;
+  SOL = genFull();
+  const fixed = new Array(N*N).fill(0);
+  for(let i=0;i<N*N;i++) fixed[i]=SOL[i];
+  // gali lubang: hapus sel selama solusinya tetap unik (klasik sudoku dig-hole)
+  const order = shuffle(Array.from({length:N*N},(_,i)=>i));
+  let givens = N*N;
+  for(const i of order){
+    if(givens<=target) break;
+    const keep = fixed[i];
+    fixed[i]=0;
+    if(solveCount(new Array(N*N).fill(0), fixed, [], 2)!==1){ fixed[i]=keep; }
+    else { givens--; }
+  }
+  GIVENS = Array.from({length:N*N},(_,i)=>i).filter(i=>fixed[i]!==0);
+  // "kata saksi": 3 petunjuk negatif beneran bener, cuma bumbu detektif
+  const pairs=[];
+  for(let c2=0;c2<N*N;c2++) for(let v=1;v<=N;v++) if(SOL[c2]!==v) pairs.push([c2,v]);
+  shuffle(pairs);
+  CLUES = pairs.slice(0,3);
+  const free = Array.from({length:N*N},(_,i)=>i).filter(i=>fixed[i]===0);
+  KROOM = free[Math.floor(rnd()*free.length)];
+}
+
+// ---------- state ----------
+let placed, locked, trayUsed, mode, suspects, roomNames, accuseTime;
+function startLevel(lvl){
+  generatePuzzle(lvl);
+  suspects = POOL.slice(0,N);
+  roomNames = ROOMNAMES.slice(0,N*N);
+  placed = new Array(N*N).fill(0);
+  locked = GIVENS.slice();
+  for(const g of GIVENS) placed[g]=SOL[g];
+  trayUsed = new Array(N).fill(false);
+  for(const g of GIVENS) trayUsed[SOL[g]-1] = givensAllPlaced(SOL[g]);
+  mode="play";
+  $("lvl").textContent = "Kasus "+lvl;
+  buildClues(); buildTray(); draw();
+}
+function givensAllPlaced(sid){
+  // a suspect is "used" in tray if all its given copies are placed (givens: at most one cell per suspect in valid sudoku)
+  let any=false;
+  for(const g of GIVENS) if(SOL[g]===sid) any=true;
+  return any;
+}
+function conflicts(){
+  const bad = new Set();
+  for(let r=0;r<N;r++) for(let c=0;c<N;c++){
+    const v=placed[idx(r,c)]; if(!v) continue;
+    for(let i=0;i<N;i++){
+      if(i!==c && placed[idx(r,i)]===v){ bad.add(idx(r,c)); bad.add(idx(r,i)); }
+      if(i!==r && placed[idx(i,c)]===v){ bad.add(idx(r,c)); bad.add(idx(i,c)); }
+    }
+    const br=Math.floor(r/BOXH), bc=Math.floor(c/BOXW);
+    for(let rr=br*BOXH;rr<(br+1)*BOXH;rr++) for(let cc=bc*BOXW;cc<(bc+1)*BOXW;cc++)
+      if(!(rr===r&&cc===c) && placed[idx(rr,cc)]===v){ bad.add(idx(r,c)); bad.add(idx(rr,cc)); }
+  }
+  return bad;
+}
+const history=[];
+function place(cell, sid){
+  if(locked.includes(cell)) return;
+  history.push([cell, placed[cell]]);
+  // remove same suspect from its previous cell
+  for(let i=0;i<N*N;i++) if(placed[i]===sid && !locked.includes(i)) placed[i]=0;
+  placed[cell]=sid;
+  trayUsed[sid-1]=true;
+  draw(); checkWin();
+}
+function pickUp(cell){
+  if(locked.includes(cell) || !placed[cell]) return;
+  history.push([cell, placed[cell]]);
+  const sid=placed[cell];
+  // find original tray: suspect unused elsewhere
+  let elsewhere=false;
+  for(let i=0;i<N*N;i++) if(i!==cell && placed[i]===sid) elsewhere=true;
+  placed[cell]=0;
+  if(!elsewhere) trayUsed[sid-1]=false;
+  draw();
+}
+function checkWin(){
+  const bad=conflicts();
+  let full=true;
+  for(let i=0;i<N*N;i++) if(!placed[i]) full=false;
+  if(full && bad.size===0){
+    mode="accuse"; accuseTime=performance.now();
+    draw();
+    setTimeout(showAccuse, 700);
+  }
+}
+function correctKiller(){ return SOL[KROOM]; }
+
+// ---------- rendering ----------
+const cv=$("cv"), ctx=cv.getContext("2d");
+let DPR=1, VW=0, VH=0, geom={};
+function resize(){
+  DPR=Math.min(window.devicePixelRatio||1, 2.5);
+  const r=$("boardWrap").getBoundingClientRect();
+  VW=r.width; VH=r.height;
+  cv.width=VW*DPR; cv.height=VH*DPR;
+  layout(); draw();
+}
+function layout(){
+  const pad=Math.min(VW,VH)*0.03;
+  const availW=VW-pad*2, availH=VH-pad*2;
+  const cs=Math.floor(Math.min(availW/N, availH/N));
+  const bw=cs*N, bh=cs*N;
+  geom={cs, x0:(VW-bw)/2, y0:(VH-bh)/2};
+}
+function roomRect(i){
+  const r=Math.floor(i/N), c=i%N;
+  return {x:geom.x0+c*geom.cs, y:geom.y0+r*geom.cs, s:geom.cs};
+}
+function drawAvatar(g, sid, x, y, R, t){
+  const s=suspects[sid-1];
+  g.save(); g.translate(x,y);
+  // head
+  g.fillStyle=s.c; g.beginPath(); g.arc(0,0,R*0.62,0,7); g.fill();
+  g.strokeStyle="rgba(0,0,0,.35)"; g.lineWidth=Math.max(1.5,R*0.06); g.stroke();
+  // face
+  g.fillStyle="#22223a";
+  g.beginPath(); g.arc(-R*0.22,-R*0.05,R*0.075,0,7); g.arc(R*0.22,-R*0.05,R*0.075,0,7); g.fill();
+  // detective look: dead eyes x for killer-agnostic; mouth
+  g.beginPath(); g.arc(0,R*0.22,R*0.14,0,Math.PI); g.stroke();
+  // hat
+  g.fillStyle=s.c; g.strokeStyle="rgba(0,0,0,.3)";
+  if(s.hat==="cap"){ g.beginPath(); g.arc(0,-R*0.52,R*0.42,Math.PI,0); g.fill(); g.fillRect(-R*0.55,-R*0.55,R*0.8,R*0.14); }
+  else if(s.hat==="fedora"){ g.fillRect(-R*0.62,-R*0.66,R*1.24,R*0.1); g.fillRect(-R*0.4,-R*0.92,R*0.8,R*0.28); }
+  else if(s.hat==="bun"){ g.beginPath(); g.arc(0,-R*0.75,R*0.26,0,7); g.fill(); g.beginPath(); g.arc(0,-R*0.45,R*0.55,Math.PI,0); g.fill(); }
+  else if(s.hat==="bun2"){ g.fillStyle="#e8e4dc"; g.beginPath(); g.arc(-R*0.3,-R*0.72,R*0.2,0,7); g.arc(R*0.3,-R*0.72,R*0.2,0,7); g.fill(); g.beginPath(); g.arc(0,-R*0.45,R*0.56,Math.PI,0); g.fill(); }
+  else if(s.hat==="long"){ g.beginPath(); g.arc(0,-R*0.3,R*0.66,Math.PI*1.05,Math.PI*1.95); g.lineTo(R*0.5,-R*0.05); g.lineTo(-R*0.5,-R*0.05); g.fill(); }
+  else if(s.hat==="band"){ g.fillRect(-R*0.5,-R*0.6,R,R*0.16); }
+  else if(s.hat==="beanie"){ g.beginPath(); g.arc(0,-R*0.42,R*0.46,Math.PI,0); g.fill(); }
+  g.restore();
+}
+function draw(){
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  ctx.clearRect(0,0,VW,VH);
+  // background
+  const grd=ctx.createLinearGradient(0,0,0,VH);
+  grd.addColorStop(0,"#1a1a38"); grd.addColorStop(1,"#101024");
+  ctx.fillStyle=grd; ctx.fillRect(0,0,VW,VH);
+  const bad = mode==="play" ? conflicts() : new Set();
+  const t=performance.now();
+  // house floor
+  ctx.fillStyle="#241f33"; ctx.fillRect(geom.x0,geom.y0,geom.cs*N,geom.cs*N);
+  for(let i=0;i<N*N;i++){
+    const {x,y,s}=roomRect(i);
+    const r=Math.floor(i/N), c=i%N;
+    const bx=Math.floor(r/BOXH), by=Math.floor(c/BOXW);
+    // floor tint by block
+    ctx.fillStyle = ((bx+by)%2===0) ? "#2c2740" : "#332d49";
+    ctx.fillRect(x+2,y+2,s-4,s-4);
+    if(mode==="accuse" && i===KROOM){
+      const pul=0.5+0.5*Math.sin((t-accuseTime)/220);
+      ctx.fillStyle="rgba(224,90,58,"+(0.25+0.35*pul)+")"; ctx.fillRect(x+2,y+2,s-4,s-4);
+    }
+    if(bad.has(i)){ ctx.fillStyle="rgba(220,60,60,.28)"; ctx.fillRect(x+2,y+2,s-4,s-4); }
+    // wall borders: thicker around blocks
+    ctx.strokeStyle="rgba(20,16,40,.9)"; ctx.lineWidth=2;
+    ctx.strokeRect(x+1,y+1,s-2,s-2);
+    if(c%BOXW===0){ ctx.strokeStyle="#8f83b8"; ctx.lineWidth=3; ctx.beginPath(); ctx.moveTo(x+1,y); ctx.lineTo(x+1,y+s); ctx.stroke(); }
+    if(r%BOXH===0){ ctx.strokeStyle="#8f83b8"; ctx.lineWidth=3; ctx.beginPath(); ctx.moveTo(x,y+1); ctx.lineTo(x+s,y+1); ctx.stroke(); }
+    if(c%BOXW===BOXW-1){ ctx.strokeStyle="#8f83b8"; ctx.lineWidth=3; ctx.beginPath(); ctx.moveTo(x+s-1,y); ctx.lineTo(x+s-1,y+s); ctx.stroke(); }
+    if(r%BOXH===BOXH-1){ ctx.strokeStyle="#8f83b8"; ctx.lineWidth=3; ctx.beginPath(); ctx.moveTo(x,y+s-1); ctx.lineTo(x+s,y+s-1); ctx.stroke(); }
+    const v=placed[i];
+    if(v){
+      drawAvatar(ctx, v, x+s/2, y+s/2+s*0.04, s*0.4, t);
+      if(locked.includes(i)){
+        ctx.fillStyle="#f5efdd"; ctx.strokeStyle="#6b6152"; ctx.lineWidth=1.5;
+        const px=x+s*0.12, py=y+s*0.12, ps=s*0.2;
+        ctx.beginPath(); ctx.roundRect(px,py+ps*0.4,ps*0.8,ps*0.62,2); ctx.fill(); ctx.stroke();
+        ctx.beginPath(); ctx.arc(px+ps*0.4,py+ps*0.42,ps*0.22,Math.PI,0); ctx.stroke();
+      }
+    } else if(i===KROOM){
+      ctx.fillStyle="#e05a3a"; ctx.font="900 "+Math.floor(s*0.5)+"px sans-serif"; ctx.textAlign="center"; ctx.textBaseline="middle";
+      ctx.globalAlpha=0.9; ctx.fillText("?", x+s/2, y+s/2); ctx.globalAlpha=1;
+    } else {
+      ctx.fillStyle="rgba(143,131,184,.35)"; ctx.font="700 "+Math.floor(s*0.24)+"px sans-serif"; ctx.textAlign="center"; ctx.textBaseline="middle";
+      ctx.fillText(roomNames[i], x+s/2, y+s/2);
+    }
+  }
+  // suspect highlight when dragging
+  if(drag.active){
+    const cell=cellAt(drag.x,drag.y);
+    if(cell>=0){ const {x,y,s}=roomRect(cell);
+      ctx.strokeStyle="#7fd8c9"; ctx.lineWidth=4; ctx.strokeRect(x+3,y+3,s-6,s-6); }
+    drawAvatar(ctx, drag.sid, drag.x, drag.y-40, 26, t);
+  }
+}
+function cellAt(px,py){
+  const c=Math.floor((px-geom.x0)/geom.cs), r=Math.floor((py-geom.y0)/geom.cs);
+  if(c<0||r<0||c>=N||r>=N) return -1;
+  return idx(r,c);
+}
+
+// ---------- clues UI ----------
+function buildClues(){
+  const el=$("clues"); el.innerHTML="";
+  CLUES.forEach(cl=>{
+    const [cell,notv]=cl;
+    const chip=document.createElement("div"); chip.className="chip";
+    const av=document.createElement("canvas"); av.width=68; av.height=68; av.style.width="34px"; av.style.height="34px";
+    const g=av.getContext("2d"); g.scale(2,2);
+    drawAvatar(g, notv, 17, 20, 15, 0);
+    const mini=document.createElement("canvas"); mini.width=(N*4+6)*2; mini.height=(N*4+6)*2; mini.style.width=(N*4+6)+"px"; mini.style.height=(N*4+6)+"px";
+    const m=mini.getContext("2d"); m.scale(2,2);
+    m.fillStyle="#2c2740"; m.fillRect(0,0,N*4+6,N*4+6);
+    const r=Math.floor(cell/N), c=cell%N;
+    m.fillStyle="#7fd8c9"; m.fillRect(3+c*4, 3+r*4, 4, 4);
+    m.fillStyle="#c0392b"; m.font="700 5px sans-serif"; m.fillText("X", 4+c*4, 7+r*4);
+    m.strokeStyle="#8f83b8"; m.lineWidth=1;
+    for(let k=0;k<=N;k++){ m.beginPath(); m.moveTo(3+k*4,3); m.lineTo(3+k*4,3+N*4); m.moveTo(3,3+k*4); m.lineTo(3+N*4,3+k*4); m.stroke(); }
+    chip.appendChild(av); chip.appendChild(mini);
+    chip.title = suspects[notv-1].n+" gak boleh di ruangan itu";
+    chip.onclick=()=>{
+      const {x,y,s}=roomRect(cell);
+      flash={cell:cell, until:performance.now()+1400};
+      setTimeout(()=>{ flash=null; draw(); }, 1400);
+      draw();
+    };
+    el.appendChild(chip);
+  });
+}
+let flash=null;
+
+// ---------- tray ----------
+function buildTray(){
+  const el=$("tray"); el.innerHTML="";
+  suspects.forEach((s,i)=>{
+    const d=document.createElement("div"); d.className="sc";
+    const c2=document.createElement("canvas"); c2.width=108; c2.height=108;
+    const g=c2.getContext("2d"); g.scale(2,2);
+    drawAvatar(g, i+1, 27, 29, 24, 0);
+    const nm=document.createElement("div"); nm.className="nm"; nm.textContent=s.n;
+    d.appendChild(c2); d.appendChild(nm);
+    d.dataset.sid=i+1;
+    el.appendChild(d);
+  });
+}
+function refreshTray(){
+  document.querySelectorAll(".sc").forEach(d=>{
+    d.classList.toggle("used", !!trayUsed[d.dataset.sid-1]);
+  });
+}
+// call refreshTray inside draw
+const _draw=draw;
+draw = function(){ refreshTray(); _draw(); };
+
+// ---------- pointer ----------
+const drag={active:false,sid:0,x:0,y:0,pid:null};
+cv.addEventListener("pointerdown", e=>{
+  const rect=cv.getBoundingClientRect();
+  const px=e.clientX-rect.left, py=e.clientY-rect.top;
+  const cell=cellAt(px,py);
+  if(cell>=0 && placed[cell] && !locked.includes(cell)){
+    drag.active=true; drag.sid=placed[cell]; drag.x=px; drag.y=py; drag.pid=e.pointerId;
+    pickUp(cell); drag.srcCell=cell;
+    cv.setPointerCapture(e.pointerId);
+  }
+  e.preventDefault();
+});
+cv.addEventListener("pointermove", e=>{
+  if(!drag.active||e.pointerId!==drag.pid) return;
+  const rect=cv.getBoundingClientRect();
+  drag.x=e.clientX-rect.left; drag.y=e.clientY-rect.top;
+  draw();
+});
+cv.addEventListener("pointerup", e=>{
+  if(!drag.active||e.pointerId!==drag.pid) return;
+  const rect=cv.getBoundingClientRect();
+  const cell=cellAt(e.clientX-rect.left, e.clientY-rect.top);
+  drag.active=false;
+  if(cell>=0){
+    if(placed[cell] && !locked.includes(cell)){
+      const old=placed[cell];
+      place(cell, drag.sid);
+      // swap: old suspect goes to tray if not needed elsewhere... simple: return to tray
+      let elsewhere=false;
+      for(let i=0;i<N*N;i++) if(i!==cell&&placed[i]===old) elsewhere=true;
+      if(!elsewhere) trayUsed[old-1]=false;
+    } else {
+      place(cell, drag.sid);
+    }
+  } else {
+    // dropped outside: back to tray if not placed anywhere
+    let elsewhere=false;
+    for(let i=0;i<N*N;i++) if(placed[i]===drag.sid) elsewhere=true;
+    if(!elsewhere) trayUsed[drag.sid-1]=false;
+    draw();
+  }
+});
+// tray drag
+$("tray").addEventListener("pointerdown", e=>{
+  const d=e.target.closest(".sc");
+  if(!d) return;
+  const sid=+d.dataset.sid;
+  if(trayUsed[sid-1]) return;
+  drag.active=true; drag.sid=sid; drag.pid=e.pointerId;
+  const rect=cv.getBoundingClientRect();
+  drag.x=e.clientX-rect.left; drag.y=e.clientY-rect.top;
+  cv.setPointerCapture(e.pointerId);
+  draw(); e.preventDefault();
+});
+window.addEventListener("pointermove", e=>{
+  if(!drag.active||e.pointerId!==drag.pid||drag.srcTray!==true&&drag.srcCell===undefined) return;
+});
+// simpler: handle tray-driven moves on cv listener too when drag started from tray
+cv.addEventListener("pointermove", e=>{}, {passive:true});
+
+$("bUndo").onclick=()=>{ const h=history.pop(); if(!h) return; const [cell,prev]=h;
+  const cur=placed[cell];
+  placed[cell]=prev;
+  if(prev){ trayUsed[prev-1]=true; }
+  if(cur){ let elsewhere=false; for(let i=0;i<N*N;i++) if(i!==cell&&placed[i]===cur) elsewhere=true; if(!elsewhere) trayUsed[cur-1]=false; }
+  draw(); };
+$("bReset").onclick=()=>{ startLevel(LEVEL); };
+$("bHint").onclick=()=>{
+  // find a correct placement for one empty non-locked cell
+  for(let i=0;i<N*N;i++){
+    if(!placed[i] && !locked.includes(i)){
+      const sid=SOL[i];
+      place(i, sid); flash={cell:i,until:performance.now()+1200};
+      setTimeout(()=>{flash=null;draw();},1200);
+      return;
+    }
+  }
+};
+
+// ---------- accuse / overlay ----------
+function showAccuse(){
+  const card=$("ovCard");
+  card.innerHTML="<h2>Rumah terisi penuh!</h2><p>Sekarang jawab: <b>siapa pembunuhnya?</b><br>Pembunuh terakhir terlihat masuk ke ruangan bertanda <span style='color:#e05a3a;font-weight:800'>?</span></p>";
+  const who=document.createElement("div"); who.id="who";
+  suspects.forEach((s,i)=>{
+    const w=document.createElement("div"); w.className="who";
+    const c2=document.createElement("canvas"); c2.width=104; c2.height=104;
+    const g=c2.getContext("2d"); g.scale(2,2); drawAvatar(g,i+1,26,28,23,0);
+    const nm=document.createElement("div"); nm.className="nm"; nm.textContent=s.n;
+    w.appendChild(c2); w.appendChild(nm);
+    w.onclick=()=>accuse(i+1);
+    who.appendChild(w);
+  });
+  card.appendChild(who);
+  $("overlay").classList.remove("hidden");
+}
+function accuse(sid){
+  if(sid===correctKiller()){
+    win();
+  } else {
+    const card=$("ovCard");
+    card.innerHTML="<h2 style='color:#c0392b'>Salah tangkap!</h2><p>"+suspects[sid-1].n+" bersih... cek lagi posisinya dan coba tangkap yang lain.</p>";
+    const b=document.createElement("button"); b.textContent="Kembali menyelidiki";
+    b.onclick=()=>{ $("overlay").classList.add("hidden"); mode="accuse"; draw(); setTimeout(showAccuse, 200); };
+    card.appendChild(b);
+  }
+}
+function win(){
+  const card=$("ovCard");
+  const k=suspects[correctKiller()-1];
+  card.innerHTML="<div class='stamp'>CASE CLOSED</div><h2>"+k.n+" pembunuhnya!</h2><p>"+k.n+" ketakutan saat ditarik keluar dari "+roomNames[KROOM]+". Kasus #"+LEVEL+" selesai.</p>";
+  const b=document.createElement("button"); b.textContent="Kasus berikutnya →";
+  b.onclick=()=>{ $("overlay").classList.add("hidden"); startLevel(LEVEL+1); };
+  card.appendChild(b);
+  try{ localStorage.setItem("murderSudokuBest", Math.max(LEVEL, +(localStorage.getItem("murderSudokuBest")||0))); }catch(e){}
+  beep();
+}
+// tiny sfx
+let AC=null;
+function beep(){
+  try{
+    AC=AC||new (window.AudioContext||window.webkitAudioContext)();
+    [440,554,659,880].forEach((f,i)=>{
+      const o=AC.createOscillator(), g=AC.createGain();
+      o.frequency.value=f; o.type="triangle"; g.gain.value=0.06;
+      o.connect(g); g.connect(AC.destination);
+      const t=AC.currentTime+i*0.12;
+      o.start(t); g.gain.setValueAtTime(0.06,t); g.gain.exponentialRampToValueAtTime(0.001,t+0.25); o.stop(t+0.26);
+    });
+  }catch(e){}
+}
+
+// ---------- boot ----------
+window.addEventListener("resize", resize);
+resize();
+let best=0; try{ best=+(localStorage.getItem("murderSudokuBest")||0); }catch(e){}
+startLevel(Math.max(1,best));
+setInterval(()=>{ if(mode==="play"||mode==="accuse") draw(); }, 120);
+</script>
+</body>
+</html>
