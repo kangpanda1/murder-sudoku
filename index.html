@@ -302,8 +302,10 @@ function draw(){
       ctx.fillStyle="#e05a3a"; ctx.font="900 "+Math.floor(s*0.5)+"px sans-serif"; ctx.textAlign="center"; ctx.textBaseline="middle";
       ctx.globalAlpha=0.9; ctx.fillText("?", x+s/2, y+s/2); ctx.globalAlpha=1;
     } else {
-      ctx.fillStyle="rgba(143,131,184,.35)"; ctx.font="700 "+Math.floor(s*0.24)+"px sans-serif"; ctx.textAlign="center"; ctx.textBaseline="middle";
-      ctx.fillText(roomNames[i], x+s/2, y+s/2);
+      ctx.fillStyle="rgba(143,131,184,.35)"; ctx.textAlign="center"; ctx.textBaseline="middle";
+      const rn=roomNames[i];
+      ctx.font="700 "+Math.max(9, Math.floor(Math.min(s*0.24, s*1.4/rn.length*1.5)))+"px sans-serif";
+      ctx.fillText(rn, x+s/2, y+s/2);
     }
   }
   // suspect highlight when dragging
